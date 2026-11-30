@@ -632,6 +632,9 @@ func (g *Gateway) onUsage(c *Conn, fr *protocol.Usage) {
 
 	if turn, ok := g.turnFor(fr.TurnID); ok {
 		turn.setUsage(u)
+		if len(fr.RateLimits) > 0 {
+			turn.setRateLimits(accountFor(c.runner, rc), fr.RateLimits)
+		}
 	}
 	if err := g.store.RecordUsage(fr.TurnID, u); err != nil {
 		g.log.Error("record usage failed", "turn", fr.TurnID, "err", err)

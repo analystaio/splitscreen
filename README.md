@@ -570,8 +570,11 @@ Every record says where the turn happened (`splitscreen.surface`, `.channel.id`,
 `.schedule.id`), and what it used (`gen_ai.request.model`,
 `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`,
 `splitscreen.usage.cache_read_tokens`, `.usage.cache_write_tokens`,
-`.usage.known`, `.cost.computed_usd`, `.cost.reported_usd`). The body is one
-human-readable line. Tool calls themselves stay in the audit log.
+`.usage.known`, `.cost.computed_usd`, `.cost.reported_usd`). A turn that
+reported a subscription-window reading also carries it, so its history outlives
+the store's latest-only copy: `splitscreen.ratelimit.account` and, per window
+(`five_hour`, `seven_day`, …), `.ratelimit.<window>.utilization`, `.status` and
+`.resets_at`. The body is one human-readable line. Tool calls themselves stay in the audit log.
 
 `include_text: true` adds `splitscreen.prompt` (the message sent to the runner)
 and `splitscreen.answer` (the reply it posted), each cut at `max_text_bytes` and

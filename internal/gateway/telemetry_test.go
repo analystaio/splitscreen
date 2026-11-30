@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -109,6 +110,10 @@ func runTurn(t *testing.T, h *harness, in surface.Inbound, answer string) {
 	send(t, ws, &protocol.Usage{
 		ThreadID: msg.ThreadID, TurnID: msg.TurnID, Model: "claude-sonnet-5",
 		InputTokens: 100, CacheReadTokens: 900, OutputTokens: 50, Known: true,
+		RateLimits: []protocol.RateLimit{
+			{Window: "five_hour", Utilization: 0.42, ResetsAt: 1700000000, Status: "allowed"},
+			{Window: "seven_day", Utilization: 0.9, Status: "allowed_warning"},
+		},
 	})
 	send(t, ws, &protocol.Done{ThreadID: msg.ThreadID, TurnID: msg.TurnID, SessionID: "sess-1"})
 	eventually(t, "turn finished", func() bool {
@@ -156,6 +161,21 @@ func TestTurnRecordExported(t *testing.T) {
 		if rec[k] != v {
 			t.Errorf("%s = %#v, want %#v", k, rec[k], v)
 		}
+	}
+	for k, v := range map[string]any{
+		"splitscreen.ratelimit.account":               "alpha",
+		"splitscreen.ratelimit.five_hour.status":      "allowed",
+		"splitscreen.ratelimit.five_hour.resets_at":   "2023-11-14T22:13:20Z",
+		"splitscreen.ratelimit.seven_day.status":      "allowed_warning",
+		"splitscreen.ratelimit.five_hour.utilization": 0.42,
+		"splitscreen.ratelimit.seven_day.utilization": 0.9,
+	} {
+		if fmt.Sprint(rec[k]) != fmt.Sprint(v) {
+			t.Errorf("%s = %#v, want %v", k, rec[k], v)
+		}
+	}
+	if _, ok := rec["splitscreen.ratelimit.seven_day.resets_at"]; ok {
+		t.Error("resets_at exported for a window that gave none")
 	}
 	if _, ok := rec["splitscreen.cost.computed_usd"]; !ok {
 		t.Error("priced turn exported without its cost")
