@@ -8,6 +8,7 @@ import (
 
 	"github.com/analystaio/splitscreen/internal/otlp"
 	"github.com/analystaio/splitscreen/internal/store"
+	"github.com/analystaio/splitscreen/protocol"
 )
 
 // Turn records: one OTLP log record per finished turn, for tools that cannot
@@ -121,6 +122,24 @@ func turnRecord(turn *turnContext, status, errMsg string, includeText bool, maxT
 		}
 	}
 
+	// The subscription-window reading this turn reported, so a history of
+	// how close each account gets to its limits survives in the records
+	// (the store keeps only the latest reading per account).
+	if len(rec.rateLimits) > 0 {
+		opt("splitscreen.ratelimit.account", rec.account)
+		for _, rl := range rec.rateLimits {
+			if rl.Window == "" {
+				continue
+			}
+			k := "splitscreen.ratelimit." + rl.Window
+			a = append(a, otlp.Attr{Key: k + ".utilization", Value: rl.Utilization})
+			opt(k+".status", rl.Status)
+			if rl.ResetsAt > 0 {
+				a = append(a, otlp.Attr{Key: k + ".resets_at", Value: time.Unix(rl.ResetsAt, 0).UTC().Format(time.RFC3339)})
+			}
+		}
+	}
+
 	if includeText {
 		for _, t := range []struct{ key, text string }{
 			{"splitscreen.prompt", turn.Prompt},
@@ -173,9 +192,11 @@ func truncateUTF8(s string, n int) (string, bool) {
 // Guarded by turnContext.recMu: the stream, the usage frame and Done arrive on
 // different goroutines.
 type turnRecordState struct {
-	answer    string
-	usage     *store.Usage
-	sessionID string
+	answer     string
+	usage      *store.Usage
+	sessionID  string
+	account    string
+	rateLimits []protocol.RateLimit
 }
 
 func (t *turnContext) record() turnRecordState {
@@ -193,6 +214,13 @@ func (t *turnContext) setAnswer(s string) {
 func (t *turnContext) setUsage(u store.Usage) {
 	t.recMu.Lock()
 	t.rec.usage = &u
+	t.recMu.Unlock()
+}
+
+func (t *turnContext) setRateLimits(account string, limits []protocol.RateLimit) {
+	t.recMu.Lock()
+	t.rec.account = account
+	t.rec.rateLimits = append([]protocol.RateLimit(nil), limits...)
 	t.recMu.Unlock()
 }
 
