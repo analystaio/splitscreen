@@ -224,3 +224,43 @@ func TestWritableBy(t *testing.T) {
 }
 
 func getuid() int { return os.Getuid() }
+
+// The runner holds request bodies to what its gateway can read.
+func TestEgressRequestLimitFollowsGatewayVersion(t *testing.T) {
+	r, g, reply := egressRunner(t)
+	big := strings.Repeat("a", protocol.LegacyMaxEgressBody+1)
+
+	res, err := http.Post(r.egressEnv()+"/s/vendor/x", "text/plain", strings.NewReader(big))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	if res.StatusCode != http.StatusRequestEntityTooLarge || !strings.Contains(string(b), "512 KiB") {
+		t.Fatalf("old gateway: %d %s", res.StatusCode, b)
+	}
+
+	r.gatewayMinor.Store(protocol.MinorLargeEgress)
+	out := make(chan int, 1)
+	go func() {
+		res, err := http.Post(r.egressEnv()+"/s/vendor/x", "text/plain", strings.NewReader(big))
+		if err != nil {
+			t.Errorf("post: %v", err)
+			out <- 0
+			return
+		}
+		res.Body.Close()
+		out <- res.StatusCode
+	}()
+	req, ok := await[*protocol.EgressRequest](g)
+	if !ok {
+		t.Fatal("no egress request")
+	}
+	if len(req.Body) != len(big) {
+		t.Fatalf("body of %d bytes arrived as %d", len(big), len(req.Body))
+	}
+	reply(&protocol.EgressResponse{RequestID: req.RequestID, Status: 200, Body: []byte("ok")})
+	if status := <-out; status != 200 {
+		t.Fatalf("current gateway: %d", status)
+	}
+}

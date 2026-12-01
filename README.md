@@ -340,7 +340,8 @@ tools:
 The agent calls `$SPLITSCREEN_EGRESS/s/<name>/<path>`. The runner forwards the
 request to the gateway, which checks the secret's policy, attaches the key, and
 calls `https://<host>/<path>`. The upstream response comes back with any echo of
-the key redacted. Bodies are limited to 512 KiB each way. Redirects are not
+the key redacted. Bodies are limited to 32 MiB each way (512 KiB when the
+gateway or runner is older than protocol 1.8). Redirects are not
 followed. Cloud metadata addresses are never reachable.
 
 When adding a key, the person chooses who may use it:
@@ -614,7 +615,7 @@ Runner fields: `display` (`name`, `icon`, `show_activity`), `host`, `cwd`, `harn
 `harness_env`, `billing`, `context_header`, `working_status`, `wake`
 (`ec2_instance`, `region`), `egress` and `hardened`.
 Secrets broker: `gateway.vault` (`key_secret`), `gateway.intake` (`listen`,
-`public_url`, `mode`, `link_ttl`), `gateway.egress` (`timeout`, `deny_hosts`),
+`public_url`, `mode`, `link_ttl`), `gateway.egress` (`timeout`: default 60s, at most 10m; `deny_hosts`),
 and the top-level `people` map (see [API keys for the agent](#api-keys-for-the-agent)).
 Bundle fields: `extends`, `memory`, `skills`, `plugins` (`name@marketplace`),
 `mcp`, `strict_mcp` (default `true`). Marketplace fields: `repo`, `ref` (see [Plugins](#plugins)).

@@ -41,7 +41,7 @@ func newFakeGateway(t *testing.T) *fakeGateway {
 		if err != nil {
 			return
 		}
-		ws.SetReadLimit(protocol.MaxControlFrame + protocol.MaxChunk + 4096)
+		ws.SetReadLimit(protocol.MaxMessage)
 		g.conn <- ws
 		for {
 			typ, data, err := ws.Read(r.Context())

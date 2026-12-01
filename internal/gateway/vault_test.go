@@ -468,3 +468,32 @@ func TestRequestSecretNeedsEgress(t *testing.T) {
 		t.Fatalf("submit after egress back on: %d %s", code, body)
 	}
 }
+
+// A runner older than MinorLargeEgress cannot read a large egress frame, so it
+// gets the old 512 KiB limit; a current one gets MaxEgressBody.
+func TestEgressBodyLimitFollowsRunnerVersion(t *testing.T) {
+	vh := newVaultHarness(t)
+	addSecret(t, vh, memberTurn(), "vendor", url.Values{"users": {"any"}})
+	turn := liveTurn(vh, "UMEMBER")
+	// The upstream echoes the body, so the response is over the old limit.
+	big := []byte(`"` + strings.Repeat("a", protocol.LegacyMaxEgressBody) + `"`)
+	req := func() *protocol.EgressRequest {
+		return &protocol.EgressRequest{Secret: "vendor", Method: "POST", Body: big, ThreadID: turn.ThreadID, TurnID: turn.TurnID}
+	}
+
+	vh.conn.peerVer = protocol.SemVer{Major: protocol.Ours().Major, Minor: protocol.MinorLargeEgress - 1}
+	if _, err := vh.call(t, req(), turn); err == nil || !strings.Contains(err.Error(), "512 KiB") {
+		t.Fatalf("old runner: got %v, want the 512 KiB refusal", err)
+	}
+	<-vh.seen
+
+	vh.conn.peerVer = protocol.Ours()
+	resp, err := vh.call(t, req(), turn)
+	if err != nil {
+		t.Fatalf("current runner: %v", err)
+	}
+	<-vh.seen
+	if len(resp.Body) <= protocol.LegacyMaxEgressBody {
+		t.Fatalf("response of %d bytes", len(resp.Body))
+	}
+}

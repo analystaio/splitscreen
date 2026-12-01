@@ -7,8 +7,13 @@ import (
 
 // MaxControlFrame caps a single JSON control frame. Bulk payloads ride on
 // binary frames (see blob.go), so any control frame near this size is a bug or
-// an attack rather than legitimate traffic.
+// an attack rather than legitimate traffic. The exception is egress frames,
+// which carry an HTTP body inline and are capped by MaxEgressFrame instead.
 const MaxControlFrame = 1 << 20 // 1 MiB
+
+// MaxMessage is the largest WebSocket message either side reads: an egress
+// frame, or a blob chunk with its header.
+const MaxMessage = MaxEgressFrame + MaxChunk + 4096
 
 // registry maps the wire discriminator to a constructor. Adding a frame type
 // means adding exactly one line here.
@@ -91,8 +96,8 @@ func Decode(data []byte, from Direction) (Frame, error) {
 	if from != DirUp && from != DirDown {
 		return nil, fmt.Errorf("protocol: decode requires a concrete peer direction, got %v", from)
 	}
-	if len(data) > MaxControlFrame {
-		return nil, fmt.Errorf("protocol: control frame of %d bytes exceeds cap %d", len(data), MaxControlFrame)
+	if len(data) > MaxEgressFrame {
+		return nil, fmt.Errorf("protocol: control frame of %d bytes exceeds cap %d", len(data), MaxEgressFrame)
 	}
 	var probe struct {
 		T FrameType `json:"t"`
@@ -102,6 +107,9 @@ func Decode(data []byte, from Direction) (Frame, error) {
 	}
 	if probe.T == "" {
 		return nil, fmt.Errorf("protocol: frame is missing the \"t\" discriminator")
+	}
+	if len(data) > MaxControlFrame && probe.T != TypeEgressRequest && probe.T != TypeEgressResponse {
+		return nil, fmt.Errorf("protocol: control frame of %d bytes exceeds cap %d", len(data), MaxControlFrame)
 	}
 	ctor, ok := registry[probe.T]
 	if !ok {
