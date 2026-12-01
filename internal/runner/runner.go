@@ -217,7 +217,7 @@ func (r *Runner) connectOnce(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("runner: dial gateway: %w", err)
 	}
-	ws.SetReadLimit(protocol.MaxControlFrame + protocol.MaxChunk + 4096)
+	ws.SetReadLimit(protocol.MaxMessage)
 	defer ws.Close(websocket.StatusNormalClosure, "shutting down")
 
 	r.connMu.Lock()

@@ -490,9 +490,16 @@ attribution, the hardened self-check, and audit events.
 
 Where v1 differs from the text above:
 
-- **Bodies ride inside the control frame**, base64, capped at 512 KiB each way,
-  instead of on `blob.*` frames. Larger requests or responses are refused with
-  a clear error. Streaming responses (SSE) arrive whole, not as a stream.
+- **Bodies ride inside the control frame**, base64, instead of on `blob.*`
+  frames. They are capped at 32 MiB each way, and egress frames have their own
+  frame cap to match (`MaxEgressFrame`; every other frame keeps the 1 MiB
+  `MaxControlFrame`). A peer older than protocol 1.8 gets the original 512 KiB.
+  Larger requests or responses are refused with a clear error. Streaming
+  responses (SSE) arrive whole, not as a stream. Moving bodies onto `blob.*`
+  frames is issue #34.
+- **One call may take up to `gateway.egress.timeout`** (default 60s, at most
+  10 minutes), with no separate wait for response headers, because APIs that
+  generate (images, long completions) send headers only when done.
 - **Discovery and revocation are surface tools** (`list_secrets`,
   `revoke_secret`), not `splitscreen secrets` subcommands or slash commands.
   Only a secret's owner can revoke it.

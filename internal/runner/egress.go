@@ -27,6 +27,10 @@ import (
 
 type egressContextKey struct{}
 
+// egressCeiling bounds one proxied call on the runner side. The gateway's
+// gateway.egress.timeout is the real limit and may not exceed this.
+const egressCeiling = protocol.MaxEgressTimeout
+
 // startEgress opens the proxy. Failure is logged, not fatal: the runner works
 // without it, and secrets simply are not offered to its sessions.
 func (r *Runner) startEgress(ctx context.Context) {
@@ -39,7 +43,7 @@ func (r *Runner) startEgress(ctx context.Context) {
 		Handler:           http.HandlerFunc(r.serveEgress),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       60 * time.Second,
-		WriteTimeout:      3 * time.Minute,
+		WriteTimeout:      egressCeiling + time.Minute,
 		// Keep the accepted connection reachable from the handler, for
 		// attribution.
 		ConnContext: func(ctx context.Context, c net.Conn) context.Context {
@@ -101,13 +105,14 @@ func (r *Runner) serveEgress(w http.ResponseWriter, req *http.Request) {
 			"call $SPLITSCREEN_EGRESS/s/<secret>/<path>; list_secrets shows what you can use")
 		return
 	}
-	body, err := io.ReadAll(io.LimitReader(req.Body, protocol.MaxEgressBody+1))
+	limit := protocol.EgressBodyLimit(protocol.SemVer{Major: protocol.Ours().Major, Minor: int(r.gatewayMinor.Load())})
+	body, err := io.ReadAll(io.LimitReader(req.Body, int64(limit)+1))
 	if err != nil {
 		egressError(w, http.StatusBadRequest, "body", err.Error())
 		return
 	}
-	if len(body) > protocol.MaxEgressBody {
-		egressError(w, http.StatusRequestEntityTooLarge, "too_large", "request bodies are limited to 512 KiB")
+	if len(body) > limit {
+		egressError(w, http.StatusRequestEntityTooLarge, "too_large", "request bodies are limited to "+protocol.FormatBytes(limit))
 		return
 	}
 
@@ -124,7 +129,7 @@ func (r *Runner) serveEgress(w http.ResponseWriter, req *http.Request) {
 		}
 	}
 
-	ctx, cancel := context.WithTimeout(req.Context(), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(req.Context(), egressCeiling)
 	defer cancel()
 	v, err := r.request(ctx, fr.RequestID, fr)
 	if err != nil {

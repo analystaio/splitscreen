@@ -85,7 +85,7 @@ func (g *Gateway) handleRunner(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Blob transfers are chunked, but a control frame can still be sizeable.
-	ws.SetReadLimit(protocol.MaxControlFrame + protocol.MaxChunk + 4096)
+	ws.SetReadLimit(protocol.MaxMessage)
 
 	ctx := r.Context()
 	conn, err := g.handshake(ctx, ws, r.RemoteAddr)

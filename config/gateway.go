@@ -7,6 +7,8 @@ import (
 	"time"
 	// Schedules name IANA zones, and a minimal host may have no zoneinfo.
 	_ "time/tzdata"
+
+	"github.com/analystaio/splitscreen/protocol"
 )
 
 // Gateway holds settings for the control plane itself.
@@ -106,7 +108,8 @@ func (i Intake) Enabled() bool { return i.Listen != "" }
 
 // Egress bounds the calls the gateway makes for runners.
 type Egress struct {
-	// Timeout per upstream call. Default 60s.
+	// Timeout per upstream call. Default 60s, at most 10m
+	// (protocol.MaxEgressTimeout).
 	Timeout Duration `yaml:"timeout"`
 	// DenyHosts are always refused, whatever a secret allows: cloud metadata
 	// endpoints by default, so a mistaken host can never reach them.
@@ -485,8 +488,8 @@ func (c *Config) validateBroker(p *problems) {
 			p.addf("gateway.intake.link_ttl must be between 0 and 24h")
 		}
 	}
-	if g.Egress.Timeout.Duration() <= 0 {
-		p.addf("gateway.egress.timeout must be positive")
+	if g.Egress.Timeout.Duration() <= 0 || g.Egress.Timeout.Duration() > protocol.MaxEgressTimeout {
+		p.addf("gateway.egress.timeout must be between 0 and %s", protocol.MaxEgressTimeout)
 	}
 	for name, r := range c.Runners {
 		if r != nil && r.Egress && !g.Vault.Enabled() {

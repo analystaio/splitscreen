@@ -363,3 +363,63 @@ func TestEgressValidation(t *testing.T) {
 		}
 	}
 }
+
+// Egress frames carry an HTTP body inline, so they may exceed MaxControlFrame,
+// up to MaxEgressFrame. Everything else keeps the 1 MiB cap.
+func TestEgressFrameCap(t *testing.T) {
+	body := make([]byte, 2<<20)
+	raw, err := Encode(&EgressResponse{RequestID: "e", Status: 200, Body: body})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(raw) <= MaxControlFrame {
+		t.Fatalf("a %d-byte frame does not exercise the egress cap", len(raw))
+	}
+	f, err := Decode(raw, DirDown)
+	if err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if got := len(f.(*EgressResponse).Body); got != len(body) {
+		t.Fatalf("body of %d bytes came back as %d", len(body), got)
+	}
+
+	// The largest body allowed, with headers, still fits its frame cap.
+	raw, err = Encode(&EgressResponse{RequestID: "e", Status: 200, Body: make([]byte, MaxEgressBody),
+		Headers: map[string][]string{"Content-Type": {"application/json"}, "X-Request-Id": {strings.Repeat("r", 200)}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(raw) > MaxEgressFrame {
+		t.Fatalf("frame of %d bytes exceeds MaxEgressFrame %d", len(raw), MaxEgressFrame)
+	}
+	if _, err := Decode(raw, DirDown); err != nil {
+		t.Fatalf("decode at the limit: %v", err)
+	}
+
+	over := `{"t":"egress.response","request":"e","status":200,"body":"` + strings.Repeat("A", MaxEgressFrame) + `"}`
+	if _, err := Decode([]byte(over), DirDown); err == nil || !strings.Contains(err.Error(), "exceeds cap") {
+		t.Fatalf("got %v, want a size-cap rejection", err)
+	}
+}
+
+func TestEgressBodyLimit(t *testing.T) {
+	ours := Ours()
+	cases := []struct {
+		peer SemVer
+		want int
+	}{
+		{SemVer{Major: ours.Major, Minor: MinorLargeEgress - 1}, LegacyMaxEgressBody},
+		{SemVer{Major: ours.Major, Minor: MinorLargeEgress}, MaxEgressBody},
+		{SemVer{Major: ours.Major + 1, Minor: 99}, LegacyMaxEgressBody},
+	}
+	for _, tc := range cases {
+		if got := EgressBodyLimit(tc.peer); got != tc.want {
+			t.Errorf("peer %s: got %d, want %d", tc.peer, got, tc.want)
+		}
+	}
+	for n, want := range map[int]string{LegacyMaxEgressBody: "512 KiB", MaxEgressBody: "32 MiB", 1500: "1500 bytes"} {
+		if got := FormatBytes(n); got != want {
+			t.Errorf("FormatBytes(%d) = %q, want %q", n, got, want)
+		}
+	}
+}

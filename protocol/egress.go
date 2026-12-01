@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 )
 
 // ---------------------------------------------------------------------------
@@ -17,9 +18,46 @@ import (
 
 // MaxEgressBody caps a request or response body carried by an egress frame.
 // Bodies ride inside the control frame (base64 in JSON, so about 4/3 of this),
-// which must stay under MaxControlFrame. Larger bodies are refused with a
-// clear error rather than truncated.
-const MaxEgressBody = 512 << 10 // 512 KiB
+// so egress frames have their own frame cap, MaxEgressFrame. Larger bodies are
+// refused with a clear error rather than truncated. 32 MiB fits generated
+// images and similar API responses. Moving bodies onto blob frames instead is
+// issue #34.
+const MaxEgressBody = 32 << 20 // 32 MiB
+
+// LegacyMaxEgressBody is the body limit of a peer older than MinorLargeEgress.
+// Its frame cap is MaxControlFrame, so a bigger frame would close the
+// connection instead of failing one request.
+const LegacyMaxEgressBody = 512 << 10 // 512 KiB
+
+// MaxEgressFrame caps an egress.request or egress.response frame: a body of
+// MaxEgressBody in base64, plus room for headers and the rest of the frame.
+const MaxEgressFrame = (MaxEgressBody+2)/3*4 + MaxControlFrame
+
+// MaxEgressTimeout is the longest one proxied call may take. The runner waits
+// this long at most, so the gateway's configured timeout may not exceed it.
+// Generous because some APIs (image generation) answer only when done.
+const MaxEgressTimeout = 10 * time.Minute
+
+// EgressBodyLimit is the largest body that may go to or come from a peer
+// speaking version peer.
+func EgressBodyLimit(peer SemVer) int {
+	if peer.Major != Ours().Major || peer.Minor < MinorLargeEgress {
+		return LegacyMaxEgressBody
+	}
+	return MaxEgressBody
+}
+
+// FormatBytes renders a size limit for an error message: "512 KiB", "32 MiB".
+func FormatBytes(n int) string {
+	switch {
+	case n >= 1<<20 && n%(1<<20) == 0:
+		return fmt.Sprintf("%d MiB", n>>20)
+	case n >= 1<<10 && n%(1<<10) == 0:
+		return fmt.Sprintf("%d KiB", n>>10)
+	default:
+		return fmt.Sprintf("%d bytes", n)
+	}
+}
 
 // EgressRequest is one proxied HTTP request.
 type EgressRequest struct {

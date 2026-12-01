@@ -489,12 +489,13 @@ func (g *Gateway) egress(ctx context.Context, c *Conn, fr *protocol.EgressReques
 		return nil, host, fmt.Errorf("calling %s: %v", host, redact(err.Error(), value, sec.Name))
 	}
 	defer res.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(res.Body, protocol.MaxEgressBody+1))
+	limit := protocol.EgressBodyLimit(c.peerVer)
+	body, err := io.ReadAll(io.LimitReader(res.Body, int64(limit)+1))
 	if err != nil {
 		return nil, host, fmt.Errorf("reading %s's response: %v", host, err)
 	}
-	if len(body) > protocol.MaxEgressBody {
-		return nil, host, refuse("too_large", "%s answered with more than %d KiB, the egress limit", host, protocol.MaxEgressBody>>10)
+	if len(body) > limit {
+		return nil, host, refuse("too_large", "%s answered with more than %s, the egress limit", host, protocol.FormatBytes(limit))
 	}
 
 	out := &protocol.EgressResponse{RequestID: fr.RequestID, Status: res.StatusCode, Headers: map[string][]string{}}
@@ -554,13 +555,15 @@ func egressClient() *http.Client {
 	egressClientOnce.Do(func() {
 		dialer := &net.Dialer{Timeout: 10 * time.Second, Control: refuseLocalAddrs}
 		tr := &http.Transport{
-			Proxy:                 nil,
-			DialContext:           dialer.DialContext,
-			ForceAttemptHTTP2:     true,
-			MaxIdleConns:          50,
-			IdleConnTimeout:       90 * time.Second,
-			TLSHandshakeTimeout:   10 * time.Second,
-			ResponseHeaderTimeout: 60 * time.Second,
+			Proxy:               nil,
+			DialContext:         dialer.DialContext,
+			ForceAttemptHTTP2:   true,
+			MaxIdleConns:        50,
+			IdleConnTimeout:     90 * time.Second,
+			TLSHandshakeTimeout: 10 * time.Second,
+			// No ResponseHeaderTimeout: APIs that generate (images, long
+			// completions) send headers only when done. The call's context,
+			// gateway.egress.timeout, bounds the wait.
 		}
 		egressHTTP = &http.Client{
 			Transport:     tr,
